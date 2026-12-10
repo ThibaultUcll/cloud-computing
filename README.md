@@ -1,40 +1,77 @@
 # Storingsmelder
 
-1. Clone git repo
-````bash
-git clone https://github.com/ThibaultUcll/cloud-computing.git
-```` 
+Een klein meldingensysteem voor storingen. De applicatie draait op Kubernetes,
+met een PostgreSQL-database ernaast. Het image komt van
+`ghcr.io/thibaultucll/storingsmelder` (publiek).
 
-2. Move to the folder containing the config.
-````bash
-cd cloud-computing/
-```` 
+## Wat je nodig hebt
 
-3. Create a .env file and fill them with your own variables
-````bash
-cp .env.example .env
-```` 
- 
-4. Start the app.
-````bash
-    1. Use this command if you want to see the ip where web client on runs.
-    sudo docker compose up --build
+- Een draaiende Kubernetes-cluster (bv. Docker Desktop of kind)
+- `kubectl`, ingesteld op die cluster (`kubectl get nodes` toont een node met status `Ready`)
+- `git`
 
-    2. Use this command if you want the app to start in the background. 
-    sudo docker compose up -d build
-```` 
+## Wat er in `k8s/` staat
 
-5. Go to the webclient on https://localthost:8000
+| Bestand | Wat |
+|---|---|
+| `deployment.yaml` | De applicatie: 2 replicas van `storingsmelder:1.0`, luistert op poort 8000 |
+| `service.yaml` | Service `storingsmelder`: poort 80 naar poort 8000 van de applicatie |
+| `db-deployment.yaml` | De database: 1 replica van `postgres:17` |
+| `db-service.yaml` | Service `db` op poort 5432. De applicatie vindt de database via deze naam |
 
-6. To turn the app off use this command
-````bash
-    1. Use this combo of keys if you did not use -d.
-    control + C
+## Opzetten op een cluster
 
-    2. Use this command if you used -d. 
-    sudo docker compose Down
-```` 
+1. Clone de repo en ga in de map staan:
 
+   ```bash
+   git clone https://github.com/ThibaultUcll/cloud-computing.git
+   cd cloud-computing
+   ```
 
+2. Maak een lege namespace aan en zet alles erin:
 
+   ```bash
+   kubectl create namespace proef
+   kubectl apply -f k8s/ -n proef
+   ```
 
+3. Wacht tot alle Pods op `Running` staan:
+
+   ```bash
+   kubectl get pods -n proef -w
+   ```
+
+   Stoppen met Ctrl+C. De applicatie staat eerst even op `CrashLoopBackOff`,
+   omdat ze sneller start dan de database. Kubernetes start ze opnieuw op tot de
+   database klaar is. Na ongeveer een halve minuut draait alles.
+
+4. Maak de applicatie bereikbaar vanaf je laptop. Dit commando blijft draaien:
+
+   ```bash
+   kubectl port-forward -n proef service/storingsmelder 8000:80
+   ```
+
+5. Open <http://localhost:8000> in je browser. Of controleer in een tweede venster:
+
+   ```bash
+   curl http://localhost:8000/health
+   ```
+
+   Daar hoort `{"opslag":"PostgreSQL","status":"ok"}` te staan.
+
+## Opruimen
+
+Stop de port-forward met Ctrl+C en verwijder de namespace, met alles erin:
+
+```bash
+kubectl delete namespace proef
+```
+
+## Het loopt mis
+
+- **Een Pod blijft op `CrashLoopBackOff`:** `kubectl logs -n proef <naam-van-de-pod>` zegt waarom.
+- **Een Pod blijft op `ImagePullBackOff`:** de cluster kan het image niet ophalen. Kijk onderaan bij Events in `kubectl describe pod -n proef <naam-van-de-pod>`.
+- **De applicatie vindt de database niet:** `kubectl get endpoints -n proef db` hoort een IP-adres te tonen. Staat er `<none>`, dan draait de database-Pod niet.
+
+> Het databasewachtwoord staat nog leesbaar in `k8s/deployment.yaml` en
+> `k8s/db-deployment.yaml`. Dat wordt in opdracht 3 een Secret.

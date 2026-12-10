@@ -22,5 +22,6 @@ spec:
               value: "storingsmelder"
             - name: POSTGRES_DB
               value: "storingsmelder"
+            # TODO: wachtwoord staat leesbaar in de manifest, verplaatsen naar een Secret (opdracht 3).
             - name: POSTGRES_PASSWORD
               value: "tt"
