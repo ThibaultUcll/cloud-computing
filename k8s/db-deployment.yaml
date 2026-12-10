@@ -22,3 +22,5 @@ spec:
               value: "storingsmelder"
             - name: POSTGRES_DB
               value: "storingsmelder"
+            - name: POSTGRES_PASSWORD
+              value: "tt"
