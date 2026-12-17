@@ -1,0 +1,272 @@
+LABO 6 - Configuratie, Secrets en opslag
+Opmerkingen en veranderingen (stap 0 t/m 6)
+Datum: 17/12/2026
+============================================================
+
+STAP 0 - Controleren waar je staat
+------------------------------------------------------------
+- kubectl apply -f k8s/ gaf "unchanged" voor alle 4 de objecten.
+- kubectl get pods: db, 2x storingsmelder en whoami, allemaal Running.
+- curl /health gaf {"opslag":"PostgreSQL","status":"ok"}.
+- git grep -i password vond 4 regels, maar NIET het echte wachtwoord.
+  Het wachtwoord stond op de regel ONDER "POSTGRES_PASSWORD" (value: ...)
+  en in DATABASE_URL. Die regels bevatten het woord "password" niet.
+  => Een simpele zoekopdracht mist geheimen. Je moet weten waar ze staan.
+
+
+STAP 1 - whoami met een ConfigMap
+------------------------------------------------------------
+Veranderingen:
+- oefening/whoami.yaml terug naar k8s/whoami.yaml gezet.
+- Nieuw: k8s/whoami-config.yaml
+    ConfigMap "whoami-config" met WHOAMI_NAAM: hallo-vanuit-de-configmap
+- In whoami.yaml een env-blok toegevoegd met valueFrom > configMapKeyRef.
+
+Resultaat:
+- curl "http://localhost:8080/?env=true" toonde
+  WHOAMI_NAAM=hallo-vanuit-de-configmap
+
+Opmerkingen:
+- De Pod herstartte vanzelf, maar alleen omdat de Deployment zelf veranderde
+  (env-blok erbij). Verander je alleen de waarde in de ConfigMap, dan houdt
+  de Pod de oude waarde tot: kubectl rollout restart deployment/whoami
+- De andere variabelen (DB_SERVICE_HOST, STORINGSMELDER_PORT, ...) komt
+  Kubernetes zelf toevoegen: elke Pod krijgt de adressen van de Services in
+  zijn namespace.
+
+
+STAP 2 - Een Secret maken en zelf decoderen
+------------------------------------------------------------
+- kubectl create secret generic proef --from-literal=WACHTWOORD=nietzogeheim
+- kubectl get secret proef -o yaml toonde:  WACHTWOORD: bmlldHpvZ2VoZWlt
+- Decoderen op Linux (in plaats van PowerShell):
+    kubectl get secret proef -o jsonpath='{.data.WACHTWOORD}' | base64 -d
+  => gaf "nietzogeheim"
+
+Opmerking:
+- Geen sleutel, geen wachtwoord, geen extra rechten nodig. Base64 is
+  codering, geen versleuteling. Wie het Secret kan lezen, kan het wachtwoord
+  lezen. Een Secret in je repo = een wachtwoord in je repo.
+
+Opruimen:
+- Secret proef verwijderd, whoami + whoami-config verwijderd uit de cluster.
+- whoami.yaml en whoami-config.yaml verplaatst naar oefening/.
+- Overblijfsel: de whoami-SERVICE uit labo 5 staat nog in de cluster
+  (zonder Pods). Opruimen met: kubectl delete service whoami
+
+
+STAP 3 - Configuratie naar een ConfigMap
+------------------------------------------------------------
+Veranderingen:
+- Nieuw: k8s/configmap.yaml, ConfigMap "storingsmelder-config":
+    APP_TITEL     = Storingsmelder   (titel van de applicatie)
+    POSTGRES_DB   = storingsmelder   (naam van de database)
+    POSTGRES_USER = storingsmelder   (gebruikersnaam van de database)
+    DB_HOST       = db               (hostnaam = naam van de database-Service)
+- k8s/db-deployment.yaml: POSTGRES_USER en POSTGRES_DB met vaste value
+  vervangen door:
+      envFrom:
+        - configMapRef:
+            name: storingsmelder-config
+- k8s/deployment.yaml: zelfde envFrom-blok, zodat de app APP_TITEL leest.
+
+Fouten die ik eerst maakte:
+- "configmapRef" stond onder env: in plaats van onder envFrom:
+- "configmapRef" moet "configMapRef" zijn (hoofdletter M).
+- name: was de bestandsnaam (configmap.yaml) in plaats van de naam uit
+  metadata.name (storingsmelder-config).
+
+Probleem onderweg:
+- Een nieuwe app-Pod startte terwijl de database nog aan het opstarten was.
+  Hij bleef hangen bij het verbinden en luisterde nooit op poort 8000, maar
+  stond toch op 1/1 Running. port-forward gaf daardoor "connection refused".
+- Oplossing: die Pod verwijderd, de Deployment maakte een nieuwe.
+- Les: een Service stuurt verkeer naar elke Pod die Running is, ook als de
+  app niet antwoordt. Een readinessProbe op /health zou dit voorkomen.
+
+
+STAP 4 - Wachtwoord naar een Secret
+------------------------------------------------------------
+Veranderingen:
+- Nieuw wachtwoord gekozen (32 tekens, gemaakt met: openssl rand -hex 16).
+  -hex en niet -base64, want base64 kan / + = bevatten en die breken een URL.
+  Het oude wachtwoord (2 tekens) stond in de Git-geschiedenis en in het
+  publieke image storingsmelder:1.0 (.env zat erin). Door het te veranderen
+  is het gelekte wachtwoord waardeloos.
+- Nieuw: k8s/secret.yaml (stringData, POSTGRES_PASSWORD). NIET in Git.
+- k8s/secret.yaml toegevoegd aan .gitignore. Gecontroleerd met
+  git check-ignore: het bestand wordt genegeerd.
+- Nieuw: k8s/secret.example.yaml, zelfde sleutel met lege waarde. WEL in Git.
+- db-deployment.yaml en deployment.yaml lezen POSTGRES_PASSWORD met
+  valueFrom > secretKeyRef (Secret "storingsmelder-secret").
+
+Keuze DATABASE_URL: opgebouwd uit losse stukken
+    value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):5432/$(POSTGRES_DB)"
+- Kubernetes vult $(NAAM) in met variabelen die de container al heeft.
+  USER, DB_HOST en DB komen uit de ConfigMap, het wachtwoord uit het Secret.
+- POSTGRES_PASSWORD moet in de env-lijst BOVEN DATABASE_URL staan.
+- Waarom: zo staat het wachtwoord maar op 1 plaats. Met de hele URL in het
+  Secret staat het er 2 keer in (ook in POSTGRES_PASSWORD voor de database),
+  en moet je bij een wachtwoordwissel 2 waarden aanpassen.
+
+Fouten die rechtgezet zijn (voor stap 5):
+- Het voorbeeldbestand heette secret_example.yaml (underscore). Alfabetisch
+  komt "_" NA ".", dus kubectl apply -f k8s/ paste eerst secret.yaml toe en
+  overschreef het daarna met de waarde uit het voorbeeld. De cluster draaide
+  met het voorbeeldwachtwoord.
+  => Hernoemd naar secret.example.yaml (met punt): komt nu VOOR secret.yaml.
+- In het voorbeeld stond een ingevulde waarde. Leeggemaakt ("").
+  LET OP: die ingevulde waarde staat al op GitHub (commit "update").
+- DATABASE_URL stond nog vast in deployment.yaml met het OUDE wachtwoord.
+  Na een herstart zou de app niet meer kunnen inloggen
+  ("password authentication failed"). Vervangen door de opgebouwde URL.
+- De TODO-opmerkingen over het wachtwoord verwijderd: er staat geen
+  wachtwoord meer in de manifests.
+
+Nog te doen:
+- README: wie de repo cloont moet eerst
+    cp k8s/secret.example.yaml k8s/secret.yaml
+  doen en een wachtwoord invullen. Zonder secret.yaml krijgt de database
+  een leeg wachtwoord en start hij niet.
+
+
+STAP 5 - Opnieuw, vanaf niets
+------------------------------------------------------------
+- kubectl delete -f k8s/ --ignore-not-found verwijderde alle 7 objecten.
+- kubectl get all: alleen nog service/kubernetes en de oude whoami-Service.
+- kubectl apply -f k8s/:
+    secret/storingsmelder-secret created     (uit secret.example.yaml)
+    secret/storingsmelder-secret configured  (uit secret.yaml, wint)
+- De app-Pods gingen 1 a 2 keer in Error (sneller gestart dan de database)
+  en stonden na ongeveer 15 seconden op Running. Kubernetes lost dat zelf op.
+- Geen CreateContainerConfigError gezien: het Secret werd in dezelfde
+  apply aangemaakt, nog voor de Pods startten.
+- kubectl exec deployment/storingsmelder -- env | sort toonde:
+    APP_TITEL=Storingsmelder              <- ConfigMap
+    DATABASE_URL=postgresql://storingsmelder:***@db:5432/storingsmelder
+    DB_HOST=db                            <- ConfigMap
+    POSTGRES_DB=storingsmelder            <- ConfigMap
+    POSTGRES_PASSWORD=***                 <- Secret
+    POSTGRES_USER=storingsmelder          <- ConfigMap
+- Gecontroleerd: het wachtwoord in DATABASE_URL = het wachtwoord in
+  secret.yaml. /health gaf {"opslag":"PostgreSQL","status":"ok"}.
+
+
+STAP 6 - Bewijzen dat je data weg is
+------------------------------------------------------------
+1. Twee storingen gemeld:
+     1 | Printer werkt niet | Lokaal B025        | open
+     2 | Wifi valt weg      | Gang 1e verdieping | open
+   De pagina toonde "2 open melding(en)".
+2. kubectl delete pod db-5c887d5bf4-l7zqn
+   Kubernetes maakte meteen een nieuwe: db-5c887d5bf4-8pdvk (na 1 seconde Ready).
+3. Browser ververst.
+
+Wat ik zag:
+- De pagina gaf "500 Internal Server Error", NIET een lege lijst.
+- In de nieuwe database: ERROR: relation "meldingen" does not exist
+  => Niet alleen de meldingen, maar de hele TABEL was weg.
+- /health gaf ondertussen gewoon {"status":"ok"}. /health controleert
+  alleen of de verbinding lukt (SELECT 1), niet of de data er nog is.
+- De app maakt haar tabel alleen bij het opstarten (maak_tabel() in app.py).
+  Na kubectl rollout restart deployment/storingsmelder werkte de pagina weer,
+  met "0 open melding(en)". Count in de database: 0.
+
+Verklaring:
+- PostgreSQL schrijft zijn data in de container zelf. Een nieuwe Pod krijgt
+  een nieuwe, lege container. Kubernetes herstelt de Pod (desired state),
+  maar niet wat erin stond. Zonder volume overleeft de data geen herstart.
+- Dit lossen we op in stap 7 met een PersistentVolumeClaim.
+
+
+STAP 7 - Een PersistentVolumeClaim
+------------------------------------------------------------
+- kubectl get storageclass: "standard (default)", provisioner
+  rancher.io/local-path, VOLUMEBINDINGMODE WaitForFirstConsumer,
+  RECLAIMPOLICY Delete.
+
+Veranderingen:
+- Nieuw: k8s/db-pvc.yaml
+    PersistentVolumeClaim "db-data", ReadWriteOnce, 1Gi.
+    Geen storageClassName => de default (standard) wordt gebruikt.
+- k8s/db-deployment.yaml, drie stukken:
+    1. spec.strategy.type: Recreate  (op dezelfde hoogte als replicas)
+    2. volumes: (Pod-niveau)  -> persistentVolumeClaim, claimName: db-data
+    3. volumeMounts: (container) -> mountPath: /var/lib/postgresql/data
+- Image blijft postgres:17. Bij versie 17 staat de data in
+  /var/lib/postgresql/data. (Bij postgres:18 zou het /var/lib/postgresql zijn,
+  zoals in mijn compose.yaml van week 3.)
+
+Fouten die ik eerst maakte:
+- "stragegy" in plaats van "strategy". kubectl apply gaf:
+    strict decoding error: unknown field "spec.stragegy"
+  De rest werd wel toegepast (PVC created), alleen de db-Deployment niet.
+  De PVC bleef daardoor op Pending: er was nog geen Pod die hem gebruikte.
+- Eerst postgres:17 met mountPath /var/lib/postgresql (= het pad van
+  versie 18). Rechtgezet naar /var/lib/postgresql/data.
+
+Resultaat:
+- kubectl get pvc: db-data  Bound  1Gi  RWO  standard
+- kubectl get pv: een volume pvc-5dbcd06c-... met reclaim policy Delete,
+  gekoppeld aan default/db-data.
+- Gecontroleerd in de Pod: /var/lib/postgresql/data is een gemount volume
+  (/proc/mounts) en bevat de PostgreSQL-bestanden (base, global, ...).
+
+Opmerking:
+- Ook na deze wijziging was de tabel "meldingen" weg: de nieuwe database
+  startte leeg op het nieuwe volume, en de app-Pods draaiden nog van ervoor.
+  De app maakt haar tabel alleen bij het opstarten. Opgelost met
+  kubectl rollout restart deployment/storingsmelder.
+
+Waarom Recreate:
+- Zonder Recreate doet Kubernetes een rolling update: eerst een nieuwe
+  database-Pod, pas daarna de oude weg. Dan draaien er even 2 PostgreSQL-
+  servers op dezelfde bestanden. postmaster.pid beschermt daar niet tegen in
+  containers, want PostgreSQL is in elke container proces 1.
+  Recreate stopt eerst de oude en start dan pas de nieuwe.
+
+
+STAP 8 - Het bewijs
+------------------------------------------------------------
+Deel 1: database-Pod verwijderen (zelfde als stap 6)
+1. Twee storingen gemeld:
+     1 | Beamer flikkert | Lokaal A101
+     2 | Geen netwerk    | Lokaal B025
+   De pagina toonde "2 open melding(en)".
+2. kubectl delete pod db-7bc45fd959-mnk9d
+   Nieuwe Pod db-7bc45fd959-rrm6p, na ongeveer 6 seconden Ready.
+3. Ververst: nog steeds "2 open melding(en)", HTTP 200.
+   Beide meldingen staan nog in de database.
+   Database-log: "database system was shut down at ..." en daarna
+   "database system is ready to accept connections".
+   => De nieuwe Pod vond de bestaande data op het volume terug.
+
+Verschil met stap 6:
+- Stap 6 (zonder volume): 500-fout, tabel weg, 0 meldingen.
+- Stap 8 (met PVC):       pagina werkt, 2 meldingen nog aanwezig.
+
+Deel 2: kubectl delete -f k8s/ en kubectl apply -f k8s/
+- Zelf uitgevoerd. Resultaat: ALLE meldingen weg ("0 open melding(en)").
+- kubectl get pvc: db-data staat er wel weer op Bound, maar het is een
+  NIEUW volume:
+    voor: pvc-5dbcd06c-e480-4ac4-abfe-109a27c66d14
+    na:   pvc-61297eb6-3670-476d-8456-cfa760c110e3
+  Events: "Provisioning" en "ProvisioningSucceeded" => een nieuwe, lege
+  schijf aangemaakt.
+
+Waarom de data weg is:
+- db-pvc.yaml staat in de map k8s/. kubectl delete -f k8s/ verwijdert dus
+  ook de PersistentVolumeClaim.
+- De StorageClass "standard" heeft RECLAIMPOLICY Delete: als de claim weg is,
+  verwijdert Kubernetes ook het PersistentVolume, met de data erop.
+- kubectl apply -f k8s/ maakt daarna een nieuwe claim, en die krijgt een
+  nieuw, leeg volume.
+- Een PVC beschermt dus tegen het verwijderen van een POD, niet tegen het
+  verwijderen van de CLAIM zelf.
+
+Hoe je dit kan vermijden (voor als het productie was):
+- De PVC niet in dezelfde map zetten als de rest, of apart beheren, zodat
+  kubectl delete -f k8s/ hem niet meeneemt.
+- Een StorageClass of PV met reclaimPolicy Retain: dan blijft het volume
+  (en de data) bestaan als de claim verwijderd wordt.
+- Backups van de database (pg_dump), want ook een volume kan verloren gaan.

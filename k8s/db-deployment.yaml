@@ -4,6 +4,8 @@ metadata:
   name: db
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: db
@@ -12,16 +14,22 @@ spec:
       labels:
         app: db
     spec:
+      volumes:
+        - name: db-data
+          persistentVolumeClaim:
+            claimName: db-data
       containers:
         - name: postgres
           image: postgres:17
           ports:
             - containerPort: 5432
+          volumeMounts:
+            - name: db-data
+              mountPath: /var/lib/postgresql/data
           envFrom:
             - configMapRef:
                 name: storingsmelder-config
           env:
-            # TODO: wachtwoord staat leesbaar in de manifest, verplaatsen naar een Secret (opdracht 3).
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:

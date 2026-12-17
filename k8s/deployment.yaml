@@ -21,11 +21,13 @@ spec:
             - configMapRef:
                 name: storingsmelder-config
           env:
-          ##ToDo: Paswoord aanpassen volgende keer.
-            - name: DATABASE_URL
-              value: "postgresql://storingsmelder:tt@db:5432/storingsmelder"
+            # Het wachtwoord komt uit het Secret. Het moet boven DATABASE_URL staan,
+            # want $(...) kan alleen verwijzen naar variabelen die al bestaan.
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: storingsmelder-secret
                   key: POSTGRES_PASSWORD
+            # Opgebouwd uit losse stukken: POSTGRES_USER, DB_HOST en POSTGRES_DB komen uit de ConfigMap.
+            - name: DATABASE_URL
+              value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(DB_HOST):5432/$(POSTGRES_DB)"
