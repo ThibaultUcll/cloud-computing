@@ -17,11 +17,13 @@ spec:
           image: postgres:17
           ports:
             - containerPort: 5432
+          envFrom:
+            - configMapRef:
+                name: storingsmelder-config
           env:
-            - name: POSTGRES_USER
-              value: "storingsmelder"
-            - name: POSTGRES_DB
-              value: "storingsmelder"
             # TODO: wachtwoord staat leesbaar in de manifest, verplaatsen naar een Secret (opdracht 3).
             - name: POSTGRES_PASSWORD
-              value: "tt"
+              valueFrom:
+                secretKeyRef:
+                  name: storingsmelder-secret
+                  key: POSTGRES_PASSWORD

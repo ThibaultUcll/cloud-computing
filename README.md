@@ -59,6 +59,13 @@ met een PostgreSQL-database ernaast. Het image komt van
 
    Daar hoort `{"opslag":"PostgreSQL","status":"ok"}` te staan.
 
+6. Voor passwoord aan te passen in k8s/secret.yaml.
+
+   ```bash
+   openssl rand -hex 16 om een passwoord te genereren.
+   ```
+
+
 ## Opruimen
 
 Stop de port-forward met Ctrl+C en verwijder de namespace, met alles erin:

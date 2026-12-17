@@ -15,3 +15,4 @@ data/
 
 # Environment variables
 .env
+k8s/secret.yaml

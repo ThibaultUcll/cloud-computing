@@ -17,7 +17,15 @@ spec:
           image: ghcr.io/thibaultucll/storingsmelder:1.0
           ports:
             - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: storingsmelder-config
           env:
           ##ToDo: Paswoord aanpassen volgende keer.
             - name: DATABASE_URL
               value: "postgresql://storingsmelder:tt@db:5432/storingsmelder"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: storingsmelder-secret
+                  key: POSTGRES_PASSWORD
